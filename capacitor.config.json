@@ -1,0 +1,15 @@
+{
+  "appId": "com.nero.ihm03",
+  "appName": "AI Motor Demo",
+  "webDir": "www",
+  "plugins": {
+    "BluetoothLe": {
+      "displayStrings": {
+        "scanning": "搜尋中…",
+        "cancel": "取消",
+        "availableDevices": "可連線的裝置",
+        "noDeviceFound": "找不到裝置"
+      }
+    }
+  }
+}

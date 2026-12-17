@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#182027">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>IHM03 馬達 AI 監控</title>
+<!-- App 版（Capacitor）用原生藍牙；在一般瀏覽器裡這個檔什麼都不做 -->
+<script src="ble-bridge.js"></script>
+<script>
+/* 主題：dark / light / auto（跟隨系統）。放在最前面先套用，避免畫面閃一下 */
+function themeResolve(t){
+  if (t === "light" || t === "dark") return t;
+  return (window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
+}
+(function(){
+  let t = "dark";
+  try{ t = localStorage.getItem("ihm03_theme") || "dark"; }catch(e){ /* 略過 */ }
+  document.documentElement.setAttribute("data-theme", themeResolve(t));
+})();
+</script>
+<style>
+  /* 深色（預設） */
+  :root{
+    --bg:#0f1418; --panel:#182027; --panel2:#1f2a33; --line:#2c3a45;
+    --text:#e6edf2; --dim:#8a9aa6; --ok:#2fbf71; --warn:#f2b134; --bad:#e5484d;
+    --info:#4ea1ff; --mute:#56636d; --cur:#c77dff; --banner:#3a2a12;
+    --btn-pri:#1f4f86; --btn-pri-b:#2b67ad; --btn-go:#1d5c3c; --btn-go-b:#2a7d53;
+    --btn-stop:#6b2326; --btn-stop-b:#8d3034;
+    color-scheme:dark;
+  }
+  /* 淺色 */
+  :root[data-theme="light"]{
+    --bg:#eef1f4; --panel:#ffffff; --panel2:#f3f6f8; --line:#d3dbe1;
+    --text:#1b2430; --dim:#5d6b77; --ok:#1e9a55; --warn:#c48300; --bad:#d6343a;
+    --info:#1f6fd1; --mute:#a3aeb7; --cur:#8a3fc7; --banner:#fff4dc;
+    --btn-pri:#1f6fd1; --btn-pri-b:#1a5fb4; --btn-go:#1e9a55; --btn-go-b:#17824a;
+    --btn-stop:#d6343a; --btn-stop-b:#b82a30;
+    color-scheme:light;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:"Segoe UI","Microsoft JhengHei","PingFang TC",sans-serif;font-size:15px}
+  header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+         padding:12px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+  header h1{font-size:18px;margin:0 8px 0 0;font-weight:600}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--mute);display:inline-block}
+  .dot.on{background:var(--ok)} .dot.stale{background:var(--warn)}
+  #connInfo{color:var(--dim);font-size:13px}
+  button{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+         border-radius:8px;padding:8px 14px;font-size:14px;cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--info)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:var(--btn-pri);border-color:var(--btn-pri-b);color:#fff}
+  button.go{background:var(--btn-go);border-color:var(--btn-go-b);color:#fff}
+  button.stop{background:var(--btn-stop);border-color:var(--btn-stop-b);color:#fff}
+  /* 主題選擇 bar */
+  #themeBar{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  #themeBar button{border:0;border-radius:0;padding:6px 12px;font-size:13px;
+                   background:var(--panel2);color:var(--dim)}
+  #themeBar button + button{border-left:1px solid var(--line)}
+  #themeBar button.sel{background:var(--info);color:#fff}
+  main{padding:14px;display:grid;gap:14px;
+       grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .card h2{font-size:13px;color:var(--dim);margin:0 0 10px;font-weight:600;letter-spacing:.5px}
+  .wide{grid-column:1/-1}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .tile{background:var(--panel2);border-radius:10px;padding:12px;border-left:6px solid var(--mute)}
+  .tile .lbl{font-size:12px;color:var(--dim)}
+  .tile .val{font-size:26px;font-weight:700;margin-top:4px;line-height:1.1}
+  .tile .sub{font-size:13px;color:var(--dim);margin-top:4px;white-space:pre-line}
+  .h2row{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px}
+  .h2row h2{margin:0}
+  button.small{padding:4px 12px;font-size:12px;min-height:0}
+  .tile.ok{border-left-color:var(--ok)} .tile.warn{border-left-color:var(--warn)}
+  .tile.bad{border-left-color:var(--bad)} .tile.info{border-left-color:var(--info)}
+  .tile.bad .val{color:var(--bad)}
+  .ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+  input[type=range]{flex:1;min-width:160px;accent-color:var(--info)}
+  #spdVal{min-width:80px;font-weight:700;font-size:18px}
+  canvas{width:100%;height:170px;display:block;background:var(--panel2);border-radius:8px}
+  .legend{font-size:12px;color:var(--dim);margin:6px 0 12px}
+  .legend span{display:inline-block;width:10px;height:3px;margin:0 4px 3px 10px;vertical-align:middle}
+  #events{height:260px;overflow:auto;font-size:13px;margin:0;padding:0;list-style:none}
+  #events li{padding:5px 2px;border-bottom:1px solid var(--line);display:flex;gap:10px}
+  #events .t{color:var(--dim);min-width:72px;font-variant-numeric:tabular-nums}
+  #events .bad{color:var(--bad)} #events .ok{color:var(--ok)} #events .warn{color:var(--warn)}
+  #events .info{color:var(--info)}
+  #raw{height:200px;overflow:auto;font-family:Consolas,monospace;font-size:12px;
+       background:var(--panel2);border-radius:8px;padding:8px;white-space:pre-wrap;margin:0}
+  .row{display:flex;gap:8px;margin-top:8px}
+  .row input[type=text]{flex:1;background:var(--panel2);color:var(--text);
+       border:1px solid var(--line);border-radius:8px;padding:8px;font-family:Consolas,monospace}
+  #toast{position:fixed;right:16px;bottom:16px;padding:10px 14px;border-radius:8px;
+         background:var(--panel2);border:1px solid var(--line);display:none;max-width:80vw}
+  #toast.err{border-color:var(--bad);color:var(--bad)}
+  #toast.ok{border-color:var(--ok)}
+  .note{color:var(--dim);font-size:12px}
+  #cls{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:10px;
+       background:var(--panel2);border-left:8px solid var(--ok);margin-bottom:10px}
+  #cls .big{font-size:24px;font-weight:700}
+  #cls .desc{color:var(--dim);font-size:13px}
+  #cls.bad{border-left-color:var(--bad)} #cls.bad .big{color:var(--bad)}
+  #cls.warn{border-left-color:var(--warn)} #cls.idle{border-left-color:var(--mute)}
+  #selFilter{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+             border-radius:8px;padding:6px 8px;font-size:13px}
+  label.chk{font-size:13px;color:var(--dim);display:flex;align-items:center;gap:6px}
+  #banner{display:none;margin:12px 14px 0;padding:12px 14px;border-radius:10px;
+          background:var(--banner);border:1px solid var(--warn);color:var(--text);font-size:14px}
+  #banner button{margin-top:8px}
+
+  /* ---- 手機 ---- */
+  @media (max-width: 640px){
+    body{font-size:14px}
+    header{position:sticky;top:0;z-index:5;padding:10px 12px;gap:8px;
+           padding-top:max(10px, env(safe-area-inset-top))}
+    header h1{font-size:16px;width:100%}
+    #btnCsv{display:none}
+    main{padding:10px;gap:10px;grid-template-columns:1fr}
+    .card{padding:12px}
+    .tiles{grid-template-columns:repeat(2, 1fr);gap:8px}
+    .tile{padding:10px}
+    .tile .val{font-size:22px}
+    #cls .big{font-size:20px}
+    button{min-height:44px;padding:8px 16px}       /* 手指好按 */
+    .ctl button{flex:1}
+    #themeBar button{min-height:36px;padding:6px 12px}
+    canvas{height:140px}
+    #events{height:200px}
+    #raw{height:150px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>IHM03 馬達 AI 監控</h1>
+  <span class="dot" id="connDot"></span>
+  <span id="connInfo">未連線</span>
+  <select id="selFilter" title="藍牙清單篩選方式">
+    <option value="auto">篩選：自動</option>
+    <option value="mfr">篩選：廠商代碼</option>
+    <option value="name">篩選：名稱 Nero</option>
+    <option value="all">篩選：全部列出</option>
+  </select>
+  <button class="primary" id="btnConn">連線藍牙</button>
+  <button id="btnForget" title="忘記記住的裝置，下次重新選">重選裝置</button>
+  <button id="btnDisc" disabled>中斷</button>
+  <span style="flex:1"></span>
+  <div id="themeBar" title="畫面主題">
+    <button data-t="dark">深色</button><button data-t="light">淺色</button><button data-t="auto">跟隨系統</button>
+  </div>
+  <button id="btnCsv">下載紀錄 CSV</button>
+</header>
+
+<div id="banner"></div>
+
+<main>
+  <!-- 狀態 -->
+  <section class="card wide">
+    <h2>即時狀態</h2>
+    <div id="cls" class="idle"><div><div class="big">--</div><div class="desc">異常分類</div></div></div>
+    <div class="tiles">
+      <div class="tile" id="tMotor"><div class="lbl">馬達</div><div class="val">--</div><div class="sub">&nbsp;</div></div>
+      <div class="tile" id="tSpeed"><div class="lbl">轉速 rpm</div><div class="val">--</div><div class="sub">&nbsp;</div></div>
+      <div class="tile" id="tAi"><div class="lbl">AI 異常偵測</div><div class="val">--</div><div class="sub">&nbsp;</div></div>
+      <div class="tile" id="tUnb"><div class="lbl">不平衡偵測</div><div class="val">--</div><div class="sub">&nbsp;</div></div>
+      <div class="tile" id="tVbus"><div class="lbl">電源電壓</div><div class="val">--</div><div class="sub">&nbsp;</div></div>
+      <div class="tile" id="tCur"><div class="lbl">馬達電流 Iq</div><div class="val">--</div><div class="sub">&nbsp;</div></div>
+      <div class="tile" id="tTemp"><div class="lbl">驅動板溫度</div><div class="val">--</div><div class="sub">&nbsp;</div></div>
+      <div class="tile" id="tRun"><div class="lbl">運轉時間</div><div class="val">--</div><div class="sub">&nbsp;</div></div>
+      <div class="tile" id="tBoot"><div class="lbl">開機次數</div><div class="val">--</div><div class="sub">&nbsp;</div></div>
+      <div class="tile" id="tLink"><div class="lbl">連線品質</div><div class="val">--</div><div class="sub">&nbsp;</div></div>
+    </div>
+  </section>
+
+  <!-- 控制 -->
+  <section class="card">
+    <h2>控制</h2>
+    <div class="ctl">
+      <button class="go" id="btnStart" disabled>啟動</button>
+      <button class="stop" id="btnStop" disabled>停止</button>
+      <button id="btnAck" disabled>清除故障</button>
+    </div>
+    <div class="ctl">
+      <span>目標轉速</span>
+      <input type="range" id="spd" min="700" max="1400" step="50" value="1000">
+      <span id="spdVal">1000</span>
+      <button id="btnSpd" disabled>設定</button>
+    </div>
+    <div class="ctl">
+      <span>轉速來源</span>
+      <button id="btnSrcVr" disabled>板上 VR</button>
+      <button id="btnSrcRem" disabled>遠端</button>
+      <span class="note" id="srcInfo"></span>
+    </div>
+    <p class="note">設定轉速後由遠端控制；轉動板上 VR 超過一格會自動交回 VR。改轉速後 AI 約 3.5 秒後恢復判斷。</p>
+  </section>
+
+  <!-- 事件 -->
+  <section class="card">
+    <div class="h2row"><h2>事件紀錄</h2><button id="btnClrEv" class="small">清除</button></div>
+    <ul id="events"></ul>
+  </section>
+
+  <!-- 圖表 -->
+  <section class="card wide">
+    <h2>趨勢（最近 5 分鐘）</h2>
+    <canvas id="cSim"></canvas>
+    <div class="legend"><span style="background:var(--info)"></span>AI 相似度 sim
+      <span style="background:var(--bad)"></span>門檻 70</div>
+    <canvas id="cUnb"></canvas>
+    <div class="legend"><span style="background:var(--warn)"></span>不平衡振幅
+      <span style="background:var(--bad)"></span>門檻</div>
+    <canvas id="cRpm"></canvas>
+    <div class="legend"><span style="background:var(--ok)"></span>實際轉速
+      <span style="background:var(--dim)"></span>目標轉速</div>
+    <canvas id="cCur"></canvas>
+    <div class="legend"><span style="background:var(--cur)"></span>馬達電流 Iq（A）</div>
+  </section>
+
+  <!-- 原始資料 -->
+  <section class="card wide">
+    <div class="h2row"><h2>原始資料</h2><button id="btnClrRaw" class="small">清除</button></div>
+    <div class="ctl">
+      <label class="chk"><input type="checkbox" id="chkFrameOnly" checked>連線後只收訊框（@Fmt,1#，省頻寬）</label>
+      <label class="chk"><input type="checkbox" id="chkRawS">顯示 @S 狀態行</label>
+    </div>
+    <pre id="raw"></pre>
+    <div class="row">
+      <input type="text" id="cmdIn" placeholder="自訂指令，例如 @Ver#">
+      <button id="btnSend" disabled>送出</button>
+    </div>
+  </section>
+</main>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+/* ===================== BLE ===================== */
+/* 汇承等透傳模組常見的 UUID；連線後自動找可通知（收）與可寫入（送）的特徵值 */
+/* 16 位元 UUID 一律寫成完整 128 位元字串（Bluefy 對數字格式的 UUID 會報錯） */
+const U16 = x => "0000" + x.toString(16).padStart(4, "0") + "-0000-1000-8000-00805f9b34fb";
+const SERVICES = [
+  U16(0xffe0), U16(0xfff0), U16(0xffe5), U16(0xfee7),
+  "6e400001-b5a3-f393-e0a9-e50e24dcca9e",  /* Nordic UART */
+  "49535343-fe7d-4ae5-8fa9-9fafd205e455"   /* Microchip transparent UART */
+];
+let dev = null, rxChar = null, txChar = null;
+let rxBuf = "";
+const enc = new TextEncoder(), dec = new TextDecoder();
+let writeChain = Promise.resolve();
+
+const NAME_PREFIX = "Nero";               /* 藍牙模組名稱開頭；改名後這裡跟著改 */
+const NERO_MFR_ID = 0x05D6;               /* 模組廣播裡的廠商代碼（杰理）；換模組要跟著改 */
+let userStop = false;                     /* 使用者按「中斷」→ 不自動重連 */
+
+async function connect(){
+  if (!navigator.bluetooth){
+    toast("這個瀏覽器不支援藍牙：Android 請用 Chrome，iPhone 請用 Bluefy", true);
+    return;
+  }
+  try{
+    const mode = document.getElementById("selFilter").value;
+    memSet("ihm03_filter", mode);
+    dev = null;
+
+    /* 1. 之前選過的裝置：直接連，不跳清單（「全部列出」時不用） */
+    if (mode !== "all" && navigator.bluetooth.getDevices){
+      try{
+        const saved = memGet("ihm03_dev");
+        const list = saved ? await navigator.bluetooth.getDevices() : [];
+        dev = list.find(d => d.id === saved) || null;
+        if (dev) connMode = "記住的裝置";
+      }catch(e){ dev = null; }
+    }
+
+    /* 2. 跳出清單。這顆模組廣播封包裡沒有名稱、也沒有 FFE0，
+     *    第一個封包只有廠商資料（杰理 0x05D6）→ 用它篩選最快最準。
+     *    名稱只在掃描回應裡，iPhone 要等一下才看得到。 */
+    const MFR  = {manufacturerData:[{companyIdentifier:NERO_MFR_ID}]};
+    const NAME = {namePrefix:NAME_PREFIX};
+    const ALL  = {acceptAllDevices:true, optionalServices:SERVICES};
+    const T = {
+      mfr : [["廠商代碼", {filters:[MFR], optionalServices:SERVICES}]],
+      name: [["名稱", {filters:[NAME], optionalServices:SERVICES}]],
+      all : [["全部列出", ALL]],
+      auto: [["廠商代碼＋名稱", {filters:[MFR, NAME], optionalServices:SERVICES}],
+             ["名稱", {filters:[NAME], optionalServices:SERVICES}],
+             ["全部列出", ALL]]
+    };
+    const tries = T[mode] || T.auto;
+    connStep = "選擇裝置";
+    let lastErr = null;
+    for (let i = 0; i < tries.length && !dev; i++){
+      try{
+        dev = await navigator.bluetooth.requestDevice(tries[i][1]);
+        connMode = tries[i][0];
+      }catch(e){
+        /* 使用者按取消（或沒有符合的裝置）→ 停止；參數不被支援 → 換下一種 */
+        if (e && e.name === "NotFoundError"){
+          if (mode !== "all") toast("清單沒有 Nero1225？左邊篩選改「全部列出」再連一次", true);
+          throw e;
+        }
+        lastErr = e;
+      }
+    }
+    if (!dev) throw lastErr;
+    memSet("ihm03_dev", dev.id);                        /* 記住，下次直接連 */
+    dev.addEventListener("gattserverdisconnected", onDisconnected);
+    userStop = false;
+    await openGatt();
+  }catch(err){
+    if (err && err.name === "NotFoundError") { setConn("未連線", ""); return; }   /* 使用者取消 */
+    const why = errText(err);
+    toast("連線失敗（" + connStep + "）：" + why, true);
+    addEvent(null, "連線失敗（" + connStep + "）：" + why, "bad");
+    setConn("未連線", "");
+  }
+}
+
+/* localStorage 在某些情況會丟錯（無痕模式等），包起來 */
+function memGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function memSet(k, v){ try{ localStorage.setItem(k, v); }catch(e){ /* 略過 */ } }
+
+/* 各瀏覽器丟出的錯誤格式不同（Bluefy 有時沒有 message） */
+let connStep = "";
+let connMode = "";                        /* 用哪種條件選到裝置（除錯用） */
+function errText(err){
+  if (!err) return "未知錯誤";
+  if (typeof err === "string") return err;
+  return [err.name, err.message, err.code].filter(x => x !== undefined && x !== "").join(" ") || String(err);
+}
+
+/* 常見透傳模組的特徵值（瀏覽器不支援列舉時逐一嘗試） */
+const CHARS = [U16(0xffe1), U16(0xfff1), U16(0xfff2), U16(0xffe9), U16(0xffe4),
+  "6e400002-b5a3-f393-e0a9-e50e24dcca9e", "6e400003-b5a3-f393-e0a9-e50e24dcca9e",
+  "49535343-1e4d-4bd9-ba61-23c647249616", "49535343-8841-43f4-a8d4-ecbe34729bb3"];
+
+async function listServices(gatt){
+  try{
+    const s = await gatt.getPrimaryServices();
+    if (s && s.length) return s;
+  }catch(e){ /* 不支援列舉 → 逐一嘗試 */ }
+  const out = [];
+  for (const u of SERVICES){
+    try{ out.push(await gatt.getPrimaryService(u)); }catch(e){ /* 沒有這個服務 */ }
+  }
+  return out;
+}
+
+async function listChars(svc){
+  try{
+    const c = await svc.getCharacteristics();
+    if (c && c.length) return c;
+  }catch(e){ /* 不支援列舉 → 逐一嘗試 */ }
+  const out = [];
+  for (const u of CHARS){
+    try{ out.push(await svc.getCharacteristic(u)); }catch(e){ /* 沒有這個特徵值 */ }
+  }
+  return out;
+}
+
+/* 連上 GATT、找收送特徵值（第一次連線與自動重連共用） */
+async function openGatt(){
+  setConn("連線中…", "");
+  connStep = "GATT 連線";
+  const gatt = await dev.gatt.connect();
+  rxChar = txChar = null;
+  connStep = "讀取服務";
+  const svcs = await listServices(gatt);
+  connStep = "讀取特徵值";
+  let firstCh = null;
+  for (const svc of svcs){
+    for (const ch of await listChars(svc)){
+      firstCh = firstCh || ch;
+      const p = ch.properties || {};
+      if (!rxChar && (p.notify || p.indicate)) rxChar = ch;
+      if (!txChar && (p.writeWithoutResponse || p.write)) txChar = ch;
+    }
+  }
+  /* 瀏覽器沒有回報屬性：用找到的第一個特徵值收送（HC 系列 FFE1 收送同一個） */
+  if ((!rxChar || !txChar) && firstCh){
+    rxChar = rxChar || firstCh;
+    txChar = txChar || firstCh;
+  }
+  /* 有些瀏覽器（例如 Bluefy 舊版）不回報 properties：改用常見 UUID FFE1 */
+  if (!rxChar || !txChar){
+    try{
+      const ch = await (await gatt.getPrimaryService(U16(0xffe0))).getCharacteristic(U16(0xffe1));
+      rxChar = rxChar || ch;
+      txChar = txChar || ch;
+    }catch(e){ /* 沒有 FFE0 / FFE1 */ }
+  }
+  if (!rxChar || !txChar) throw new Error("找不到透傳特徵值（服務 " + svcs.length + " 個）");
+  connStep = "開啟通知";
+  await rxChar.startNotifications();
+  connStep = "完成";
+  rxChar.addEventListener("characteristicvaluechanged", e => onRx(dec.decode(e.target.value)));
+  rxBuf = "";
+  setConn("已連線：" + (dev.name || "裝置"), "on");
+  link.got = 0; link.lost = 0; link.rtt = null; link.pingAt = 0; cur = null; fwVer = "";
+  enableCtl(true);
+  addEvent(null, "已連線 " + (dev.name || "") + "（條件 " + connMode + "）", "info");
+  if (document.getElementById("chkFrameOnly").checked) send("@Fmt,1#");
+  send("@Ver#");
+  send("@Sts#");
+  keepAwake();
+}
+
+/* 手機螢幕不要自動關（關了藍牙會斷）；不支援的瀏覽器略過 */
+let wakeLock = null;
+async function keepAwake(){
+  try{
+    if ("wakeLock" in navigator && !wakeLock){
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => wakeLock = null);
+    }
+  }catch(e){ /* 不支援 */ }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && dev && dev.gatt.connected) keepAwake();
+});
+
+function disconnect(){
+  userStop = true;
+  if (dev && dev.gatt.connected) dev.gatt.disconnect();
+}
+
+/* 斷線：不是使用者按的就自動重連 3 次（手機切 App、走遠一點常會斷） */
+async function onDisconnected(){
+  rxChar = txChar = null;
+  enableCtl(false);
+  addEvent(null, "藍牙已中斷", "warn");
+  if (userStop){ setConn("已中斷", ""); return; }
+  for (let i = 1; i <= 3; i++){
+    setConn("重新連線中（" + i + "/3）…", "stale");
+    await new Promise(r => setTimeout(r, 1500 * i));
+    if (userStop) break;
+    try{ await openGatt(); return; }catch(e){ /* 再試 */ }
+  }
+  setConn("已中斷，請按「連線藍牙」", "");
+}
+
+/* BLE 每次最多寫 20 bytes；指令依序送出，不重疊 */
+function send(cmd, quiet){
+  if (!txChar) return;
+  if (!quiet) logRaw("→ " + cmd);
+  const data = enc.encode(cmd);
+  writeChain = writeChain.then(async () => {
+    for (let i = 0; i < data.length; i += 20){
+      const chunk = data.slice(i, i + 20);
+      const p = txChar.properties || {};
+      if (p.writeWithoutResponse && typeof txChar.writeValueWithoutResponse === "function")
+        await txChar.writeValueWithoutResponse(chunk);
+      else if (typeof txChar.writeValueWithResponse === "function" && p.write)
+        await txChar.writeValueWithResponse(chunk);
+      else
+        await txChar.writeValue(chunk);
+    }
+  }).catch(err => toast("送出失敗：" + err.message, true));
+}
+
+/* ===================== 解析 ===================== */
+let lastStatusMs = 0;
+
+function onRx(text){
+  rxBuf += text;
+  let i;
+  while ((i = rxBuf.indexOf("#")) >= 0){
+    const chunk = rxBuf.slice(0, i + 1);
+    rxBuf = rxBuf.slice(i + 1);
+    const a = chunk.lastIndexOf("@");
+    if (a >= 0) onFrame(chunk.slice(a));
+  }
+  /* 沒有 '#' 的長文字（給人看的行）不要無限累積 */
+  if (rxBuf.length > 400){
+    const a = rxBuf.lastIndexOf("@");
+    rxBuf = a >= 0 ? rxBuf.slice(a) : "";
+  }
+}
+
+/* ===================== 訊框 → 內部格式 =====================
+ *  demo-v6：狀態 @S 全部是十進位整數；事件 @E、回覆 @R 用關鍵字，
+ *           事件裡的數值單位與 @S 相同（時間 0.1 s、振幅 ×100、故障碼十進位）
+ *  這裡換回畫面用的名稱與單位。舊韌體（demo-v5 文字格式）不經轉換，也能顯示。 */
+const C_MOTOR = ["IDLE", "START", "RUN", "STOP", "FAULT"];
+const C_SRC   = ["VR", "REM"];
+const C_AI    = ["OFF", "WAIT", "RANGE", "NORMAL", "ANOMALY", "ERROR"];
+const C_UNB   = ["OFF", "WAIT", "SKIP", "OK", "ALARM", "MASK"];
+const C_CLS   = ["NONE", "FRICTION", "LOAD_LOW", "UNBALANCE", "OTHER", "FAULT"];
+const C_BY    = ["BTN", "REM"];
+const C_EV    = {1:"BOOT", 2:"START", 3:"STOP", 4:"ACK", 5:"SPD", 6:"AI", 7:"UNB", 8:"FAULT", 9:"CLS"};
+const FAULT_BITS = [[1,"FOC 執行超時"],[2,"過電壓"],[4,"欠電壓"],[8,"過溫"],[16,"啟動失敗"],
+                    [32,"速度回授異常"],[64,"過電流"],[128,"軟體錯誤"],[1024,"驅動器保護"]];
+let newFmt = false;
+const isNum = x => /^-?\d+$/.test(x);
+const hex4 = d => (+d).toString(16).toUpperCase().padStart(4, "0");
+const pick = (arr, v) => (arr[+v] !== undefined ? arr[+v] : v);
+function faultText(hex){
+  const v = parseInt(hex, 16) || 0;
+  const names = FAULT_BITS.filter(b => v & b[0]).map(b => b[1]);
+  return v + "（0x" + hex + "）" + (names.length ? " " + names.join("、") : "");
+}
+function decodeFrame(p){
+  if (p[0] === "S" && isNum(p[2])){
+    newFmt = true;
+    const q = p.slice();
+    q[1] = (+p[1] / 10).toFixed(1);
+    q[2] = pick(C_MOTOR, p[2]); q[5] = pick(C_SRC, p[5]); q[6] = pick(C_AI, p[6]); q[8] = pick(C_UNB, p[8]);
+    q[9] = (+p[9] / 100).toFixed(2); q[10] = (+p[10] / 100).toFixed(2); q[11] = (+p[11] / 100).toFixed(2);
+    q[12] = hex4(p[12]);
+    if (p.length > 13) q[13] = (+p[13] / 1000).toFixed(3);
+    if (p.length > 14 && +p[14] === 999) q[14] = "NA";
+    if (p.length > 16) q[16] = pick(C_CLS, p[16]);
+    return q;
+  }
+  if (p[0] === "E" && isNum(p[2])){
+    newFmt = true;
+    const t = (+p[1] / 10).toFixed(1), ev = C_EV[+p[2]] || p[2], a = p.slice(3);
+    switch (ev){
+      case "BOOT":  return ["E", t, ev, "v" + a[0]];
+      case "START": return ["E", t, ev, pick(C_BY, a[0]), a[1]];
+      case "STOP":
+      case "ACK":   return ["E", t, ev, pick(C_BY, a[0])];
+      case "SPD":   return ["E", t, ev, pick(C_SRC, a[0]), a[1], a[2]];
+      case "AI":    return ["E", t, ev, pick(C_AI, a[0]), a[1]];
+      case "UNB":   return ["E", t, ev, +a[0] === 4 ? "ALARM" : "CLEAR", (+a[1] / 100).toFixed(2), (+a[2] / 100).toFixed(2)];
+      case "FAULT": return ["E", t, ev, hex4(a[0])];
+      case "CLS":   return ["E", t, ev, pick(C_CLS, a[0])];
+      default:      return ["E", t, ev].concat(a);
+    }
+  }
+  if (p[0] === "E" && isNum(p[1])){                         /* demo-v6：關鍵字，整數時間 */
+    newFmt = true;
+    const q = p.slice();
+    q[1] = (+p[1] / 10).toFixed(1);
+    if (p[2] === "UNB"){ q[4] = (+p[4] / 100).toFixed(2); q[5] = (+p[5] / 100).toFixed(2); }
+    if (p[2] === "FAULT") q[3] = hex4(p[3]);
+    return q;
+  }
+  return p;
+}
+
+function onFrame(f){
+  const p = decodeFrame(f.slice(1, -1).split(","));
+  switch (p[0]){
+    case "S": if (document.getElementById("chkRawS").checked) logRaw(f); onStatus(p); break;
+    case "E": logRaw(f); onEvent(p); break;
+    case "R": logRaw(f); onReply(p); break;
+    default:  logRaw(f);
+  }
+}
+
+/* @S,t,motor,rpm,target,src,ai,sim,unb,amp,thr,vbus,fault# */
+const hist = [];          /* {pc, t, rpm, tgt, sim, ai, unb, amp, thr, vbus, motor, src, fault} */
+const HIST_MAX = 300;
+let cur = null;
+
+function onStatus(p){
+  if (p.length < 13) return;
+  const s = {
+    pc: Date.now(), t:+p[1], motor:p[2], rpm:+p[3], tgt:+p[4], src:p[5],
+    ai:p[6], sim:+p[7], unb:p[8], amp:+p[9], thr:+p[10], vbus:+p[11], fault:p[12],
+    /* demo-v5 以後的欄位（舊韌體沒有 → null） */
+    cur: p.length > 13 ? +p[13] : null,
+    temp: (p.length > 14 && p[14] !== "NA") ? +p[14] : null,
+    iqres: p.length > 15 ? +p[15] : null,
+    cls: p.length > 16 ? p[16] : null,
+    run: p.length > 17 ? +p[17] : null,
+    runTot: p.length > 18 ? +p[18] : null,
+    boots: p.length > 19 ? +p[19] : null
+  };
+  /* 連線品質：板子時間跳號 = 中間有狀態沒收到 */
+  if (cur && s.t > cur.t){
+    const gap = Math.round(s.t - cur.t) - 1;
+    if (gap > 0 && gap < 30) link.lost += gap;
+  }
+  link.got++;
+  cur = s;
+  lastStatusMs = s.pc;
+  hist.push(s);
+  if (hist.length > HIST_MAX) hist.shift();
+  records.push(["S", new Date(s.pc).toISOString(), s.t, s.motor, s.rpm, s.tgt, s.src,
+                s.ai, s.sim, s.unb, s.amp, s.thr, s.vbus, s.fault,
+                s.cur, s.temp, s.iqres, s.cls, s.run, s.runTot, s.boots]);
+  render();
+}
+
+/* 事件文字 */
+function onEvent(p){
+  const t = +p[1], type = p[2];
+  records.push(["E", new Date().toISOString(), t, p.slice(2).join(" ")]);
+  let msg = p.slice(2).join(" "), cls = "";
+  const by = x => x === "REM" ? "遠端" : x === "BTN" ? "按鈕" : x;
+  switch (type){
+    case "BOOT":  msg = "板子開機 " + p[3]; cls = "info"; break;
+    case "START": msg = by(p[3]) + "啟動 → " + p[4] + " rpm"; cls = "ok"; break;
+    case "STOP":  msg = by(p[3]) + "停止"; break;
+    case "ACK":   msg = by(p[3]) + "清除故障"; break;
+    case "SPD":   msg = (p[3] === "VR" ? "VR" : "遠端") + " 目標轉速 " + p[4] + " → " + p[5] + " rpm"; cls = "info"; break;
+    case "AI":    if (p[3] === "ANOMALY"){ msg = "AI 判定異常（sim " + p[4] + "）"; cls = "bad"; }
+                  else { msg = "AI 恢復正常" + (p[4] !== undefined ? "（sim " + p[4] + "）" : ""); cls = "ok"; } break;
+    case "UNB":   if (p[3] === "ALARM"){ msg = "偵測到不平衡（" + p[4] + " > " + p[5] + "）"; cls = "bad"; }
+                  else { msg = "不平衡解除" + (p[4] !== undefined ? "（" + p[4] + " / " + p[5] + "）" : ""); cls = "ok"; } break;
+    case "FAULT": msg = "馬達故障 " + faultText(p[3]); cls = "bad"; break;
+    case "CLS":   msg = "異常分類：" + (CLS_TXT[p[3]] || [p[3]])[0]; cls = "bad"; break;
+  }
+  addEvent(t, msg, cls);
+}
+
+let fwVer = "";
+function onReply(p){
+  if (p[1] === "Ver"){
+    if (link.pingAt){ link.rtt = Date.now() - link.pingAt; link.pingAt = 0; }
+    if (fwVer !== p[2]){ fwVer = p[2]; setConn("已連線：" + (dev ? dev.name : "") + "　韌體 " + fwVer, "on"); }
+    return;
+  }
+  if (p[1] === "ERR"){ toast("板子無法辨識指令", true); return; }
+  if (p[2] === "ERR"){
+    const why = {ARG:"參數錯誤", RANGE:"超出範圍（700～1400）", STATE:"目前狀態不允許"}[p[3]] || p[3];
+    toast(p[1] + " 失敗：" + why, true);
+    return;
+  }
+  const ok = {St: p[2] === "1" ? "已送出啟動" : "已送出停止", Spd:"轉速設為 " + p[2] + " rpm",
+              Src: p[2] === "1" ? "改由遠端控制" : "改由 VR 控制", Ack:"已清除故障", Fmt:"輸出格式 " + p[2]}[p[1]];
+  if (ok) toast(ok, false);
+}
+
+/* ===================== 畫面 ===================== */
+const MOTOR_TXT = {IDLE:"停止", START:"啟動中", RUN:"運轉", STOP:"停止中", FAULT:"故障"};
+const AI_TXT = {OFF:"未運轉", WAIT:"等待穩定", RANGE:"轉速超出範圍", NORMAL:"正常", ANOMALY:"異常", ERROR:"錯誤"};
+const UNB_TXT = {OFF:"未運轉", WAIT:"累積中", SKIP:"轉速範圍外", OK:"正常", ALARM:"不平衡", MASK:"暫停（AI 異常中）"};
+const CLS_TXT = {
+  NONE:      ["正常", "沒有偵測到異常"],
+  FRICTION:  ["摩擦 / 負載增加", "電流比正常高：軸承卡滯、異物摩擦、負載變重"],
+  LOAD_LOW:  ["負載減少", "電流比正常低：負載脫落、聯軸器鬆脫"],
+  UNBALANCE: ["轉子不平衡", "每轉一次的週期性振動：偏心、鬆動、轉子上多了重量"],
+  OTHER:     ["其他異常", "AI 判定異常，但不屬於已知類型"],
+  FAULT:     ["驅動故障", "馬達控制器保護停機（過流、過壓、啟動失敗等）"]
+};
+
+/* 連線品質 */
+const link = {got:0, lost:0, rtt:null, pingAt:0, t0:0};
+function fmtDur(sec){
+  if (sec === null || isNaN(sec)) return "--";
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return h > 0 ? h + " 小時 " + m + " 分" : m > 0 ? m + " 分 " + s + " 秒" : s + " 秒";
+}
+function renderLink(){
+  const total = link.got + link.lost;
+  const rate = total > 0 ? Math.round(100 * link.got / total) : null;
+  const stale = Date.now() - lastStatusMs > 3000;
+  let grade = "--", cls = "";
+  if (rate !== null){
+    if (stale){ grade = "中斷"; cls = "bad"; }
+    else if (rate >= 98 && (link.rtt === null || link.rtt < 300)){ grade = "良好"; cls = "ok"; }
+    else if (rate >= 90){ grade = "普通"; cls = "warn"; }
+    else { grade = "差"; cls = "bad"; }
+  }
+  tile("tLink", grade, "", cls);
+}
+
+function tile(id, val, sub, cls){
+  const el = document.getElementById(id);
+  el.className = "tile " + (cls || "");
+  el.querySelector(".val").textContent = val;
+  el.querySelector(".sub").textContent = sub || " ";
+}
+
+function render(){
+  const s = cur;
+  if (!s) return;
+  tile("tMotor", MOTOR_TXT[s.motor] || s.motor,
+       s.motor === "FAULT" ? "故障碼 " + faultText(s.fault) : "",
+       s.motor === "FAULT" ? "bad" : s.motor === "RUN" ? "ok" : s.motor === "IDLE" ? "" : "info");
+  tile("tSpeed", s.rpm, "目標 " + s.tgt + "（" + (s.src === "REM" ? "遠端" : "VR") + "）", s.motor === "RUN" ? "info" : "");
+  tile("tAi", AI_TXT[s.ai] || s.ai,
+       (s.ai === "NORMAL" || s.ai === "ANOMALY") ? "相似度 " + s.sim + " / 門檻 70" : "",
+       s.ai === "ANOMALY" ? "bad" : s.ai === "NORMAL" ? (s.sim < 70 ? "warn" : "ok") : "");
+  tile("tUnb", UNB_TXT[s.unb] || s.unb,
+       (s.unb === "OK" || s.unb === "ALARM" || s.unb === "MASK") ? "振幅 " + s.amp.toFixed(2) + " / 門檻 " + s.thr.toFixed(2) : "",
+       s.unb === "ALARM" ? "bad" : s.unb === "OK" ? "ok" : s.unb === "MASK" ? "warn" : "");
+  tile("tVbus", s.vbus.toFixed(2) + " V", "板子時間 " + s.t.toFixed(1) + " s", "");
+  document.getElementById("srcInfo").textContent = "目前：" + (s.src === "REM" ? "遠端" : "板上 VR");
+
+  tile("tCur", s.cur === null ? "--" : s.cur.toFixed(3) + " A", "",
+       s.cls === "FRICTION" || s.cls === "LOAD_LOW" ? "bad" : "");
+  tile("tTemp", s.temp === null ? "--" : s.temp + " °C", "",
+       s.temp !== null && s.temp >= 70 ? "bad" : s.temp !== null && s.temp >= 55 ? "warn" : "");
+  tile("tRun", s.run === null ? "--" : fmtDur(s.run),
+       (s.motor === "RUN" ? "本次運轉" : "上次運轉（已停止）") +
+       (s.runTot === null ? "" : "\n開機後累計 " + fmtDur(s.runTot)),
+       s.motor === "RUN" ? "info" : "");
+  tile("tBoot", s.boots === null ? "--" : s.boots + " 次", "", "");
+
+  const c = s.cls ? CLS_TXT[s.cls] || [s.cls, ""] : null;
+  const box = document.getElementById("cls");
+  box.querySelector(".big").textContent = c ? c[0] : "--";
+  box.querySelector(".desc").textContent = c ? "異常分類｜" + c[1] : "異常分類（韌體 demo-v5 以後才有）";
+  box.className = !c ? "idle" : s.cls === "NONE" ? (s.motor === "RUN" ? "" : "idle") : "bad";
+
+  renderLink();
+  drawCharts();
+}
+
+/* 3 秒沒有狀態 → 黃燈 */
+setInterval(() => {
+  if (!dev || !dev.gatt.connected) return;
+  const stale = Date.now() - lastStatusMs > 3000;
+  document.getElementById("connDot").className = "dot " + (stale ? "stale" : "on");
+  if (stale) renderLink();
+}, 1000);
+
+/* 每 10 秒量一次指令來回時間（@Ver# → @R,Ver） */
+setInterval(() => {
+  if (!dev || !dev.gatt.connected || !txChar) return;
+  link.pingAt = Date.now();
+  send("@Ver#", true);
+}, 10000);
+
+/* ===================== 圖表（canvas，不用外部套件）===================== */
+function drawChart(id, series, ymin, ymax){
+  const cv = document.getElementById(id);
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr){ cv.width = w * dpr; cv.height = h * dpr; }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const L = 40, R = 8, T = 8, B = 18;
+  const pw = w - L - R, ph = h - T - B;
+  const now = Date.now(), span = 300000;
+  const X = pc => L + pw * (1 - (now - pc) / span);
+  const Y = v => T + ph * (1 - (v - ymin) / (ymax - ymin));
+  g.strokeStyle = cssv("--line"); g.fillStyle = cssv("--dim"); g.font = "11px sans-serif"; g.lineWidth = 1;
+  for (let k = 0; k <= 4; k++){
+    const v = ymin + (ymax - ymin) * k / 4, y = Y(v);
+    g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
+    const dp = (ymax - ymin) < 1 ? 3 : (ymax - ymin) < 10 ? 1 : 0;
+    g.fillText(Number.isInteger(v) ? v : v.toFixed(dp), 4, y + 4);
+  }
+  g.fillText("-5 分", L, h - 4); g.fillText("現在", w - R - 26, h - 4);
+  for (const sr of series){
+    g.strokeStyle = sr.color; g.lineWidth = sr.width || 2; g.setLineDash(sr.dash || []);
+    g.beginPath();
+    let pen = false, prev = 0;
+    for (const s of hist){
+      const v = sr.get(s);
+      if (v === null || now - s.pc > span){ pen = false; continue; }
+      if (pen && s.pc - prev > 3000) pen = false;   /* 斷線的空白不連線 */
+      const x = X(s.pc), y = Y(Math.max(ymin, Math.min(ymax, v)));
+      pen ? g.lineTo(x, y) : g.moveTo(x, y);
+      pen = true; prev = s.pc;
+    }
+    g.stroke(); g.setLineDash([]);
+  }
+}
+
+/* 讀目前主題的顏色（圖表跟著主題變） */
+function cssv(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+function drawCharts(){
+  const aiOn = s => (s.ai === "NORMAL" || s.ai === "ANOMALY");
+  const unbOn = s => (s.unb === "OK" || s.unb === "ALARM" || s.unb === "MASK");
+  drawChart("cSim", [
+    {color:cssv("--bad"), width:1, dash:[5,4], get:s => aiOn(s) ? 70 : null},
+    {color:cssv("--info"), get:s => aiOn(s) ? s.sim : null}
+  ], 0, 100);
+  const umax = Math.max(6, ...hist.map(s => unbOn(s) ? Math.max(s.amp, s.thr) * 1.2 : 0));
+  drawChart("cUnb", [
+    {color:cssv("--bad"), width:1, dash:[5,4], get:s => unbOn(s) ? s.thr : null},
+    {color:cssv("--warn"), get:s => unbOn(s) ? s.amp : null}
+  ], 0, Math.ceil(umax));
+  drawChart("cRpm", [
+    {color:cssv("--dim"), width:1, dash:[5,4], get:s => s.motor === "RUN" ? s.tgt : null},
+    {color:cssv("--ok"), get:s => s.rpm}
+  ], 0, 1600);
+  const cmax = Math.max(0.1, ...hist.map(s => s.cur !== null ? s.cur * 1.3 : 0));
+  drawChart("cCur", [
+    {color:cssv("--cur"), get:s => s.cur}
+  ], 0, Math.ceil(cmax * 20) / 20);
+}
+window.addEventListener("resize", drawCharts);
+
+/* ===================== 主題切換 ===================== */
+function themeGet(){ try{ return localStorage.getItem("ihm03_theme") || "dark"; }catch(e){ return "dark"; } }
+function themeApply(t){
+  try{ localStorage.setItem("ihm03_theme", t); }catch(e){ /* 略過 */ }
+  const real = themeResolve(t);
+  document.documentElement.setAttribute("data-theme", real);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", real === "light" ? "#ffffff" : "#182027");
+  document.querySelectorAll("#themeBar button").forEach(b => b.classList.toggle("sel", b.dataset.t === t));
+  drawCharts();
+}
+document.querySelectorAll("#themeBar button").forEach(b => b.onclick = () => themeApply(b.dataset.t));
+if (window.matchMedia){
+  const mq = matchMedia("(prefers-color-scheme: light)");
+  const onSys = () => { if (themeGet() === "auto") themeApply("auto"); };
+  if (mq.addEventListener) mq.addEventListener("change", onSys); else if (mq.addListener) mq.addListener(onSys);
+}
+themeApply(themeGet());
+
+/* ===================== 事件、原始資料、提示 ===================== */
+function addEvent(boardT, msg, cls){
+  const li = document.createElement("li");
+  const now = new Date();
+  li.innerHTML = '<span class="t"></span><span class="m"></span>';
+  li.querySelector(".t").textContent = now.toLocaleTimeString("zh-TW", {hour12:false});
+  li.querySelector(".t").title = boardT !== null ? "板子時間 " + boardT + " s" : "";
+  const m = li.querySelector(".m");
+  m.textContent = msg;
+  if (cls) m.className = cls;
+  const ul = document.getElementById("events");
+  ul.prepend(li);
+  while (ul.children.length > 200) ul.lastChild.remove();
+}
+
+const rawLines = [];
+function logRaw(line){
+  rawLines.push(line);
+  if (rawLines.length > 300) rawLines.shift();
+  const el = document.getElementById("raw");
+  const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+  el.textContent = rawLines.join("\n");
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+
+let toastTimer = 0;
+function toast(msg, isErr){
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.className = isErr ? "err" : "ok";
+  el.style.display = "block";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.style.display = "none", isErr ? 4000 : 2000);
+}
+
+function setConn(text, state){
+  document.getElementById("connInfo").textContent = text;
+  document.getElementById("connDot").className = "dot " + state;
+}
+
+function enableCtl(on){
+  for (const id of ["btnStart","btnStop","btnAck","btnSpd","btnSrcVr","btnSrcRem","btnSend","btnDisc"])
+    document.getElementById(id).disabled = !on;
+  document.getElementById("btnConn").disabled = on;
+}
+
+/* ===================== CSV ===================== */
+const records = [];
+function downloadCsv(){
+  const head = "type,pc_time,board_s,motor_or_event,rpm,target,src,ai,sim,unb,amp,thr,vbus,fault,current_A,temp_C,iq_res,class,run_s,run_total_s,boots\n";
+  const body = records.map(r => r.join(",")).join("\n");
+  const blob = new Blob(["﻿" + head + body], {type:"text/csv"});
+  const a = document.createElement("a");
+  const ts = new Date().toISOString().slice(0,19).replace(/[:T]/g, "");
+  a.href = URL.createObjectURL(blob);
+  a.download = "ihm03_log_" + ts + ".csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/* ===================== 按鈕 ===================== */
+const $ = id => document.getElementById(id);
+$("btnConn").onclick  = connect;
+$("btnClrEv").onclick = () => { $("events").innerHTML = ""; };
+$("btnClrRaw").onclick = () => { rawLines.length = 0; $("raw").textContent = ""; };
+$("btnForget").onclick = () => {
+  try{ localStorage.removeItem("ihm03_dev"); }catch(e){ /* 略過 */ }
+  toast("已忘記裝置，下次連線會重新跳清單", false);
+};
+{ const f = memGet("ihm03_filter"); if (f) $("selFilter").value = f; }
+$("btnDisc").onclick  = disconnect;
+$("btnStart").onclick = () => send("@St,1#");
+$("btnStop").onclick  = () => send("@St,0#");
+$("btnAck").onclick   = () => send("@Ack#");
+$("spd").oninput      = () => $("spdVal").textContent = $("spd").value;
+$("btnSpd").onclick   = () => send("@Spd," + $("spd").value + "#");
+$("btnSrcVr").onclick = () => send("@Src,0#");
+$("btnSrcRem").onclick= () => send("@Src,1#");
+$("btnCsv").onclick   = downloadCsv;
+$("btnSend").onclick  = () => {
+  let c = $("cmdIn").value.trim();
+  if (!c) return;
+  if (!c.startsWith("@")) c = "@" + c;
+  if (!c.endsWith("#")) c += "#";
+  send(c);
+  $("cmdIn").value = "";
+};
+$("cmdIn").addEventListener("keydown", e => { if (e.key === "Enter") $("btnSend").click(); });
+drawCharts();
+
+/* 瀏覽器檢查：不支援藍牙時在頂端說明要用哪個瀏覽器 */
+(function(){
+  if (navigator.bluetooth) return;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+              (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const b = $("banner");
+  b.style.display = "block";
+  if (ios){
+    b.innerHTML = "iPhone 的 Safari / Chrome 都不支援藍牙網頁。請安裝 App Store 的 <b>Bluefy</b>，" +
+                  "再用 Bluefy 開啟這個網址。<br><button id='btnCopy'>複製網址</button>";
+    $("btnCopy").onclick = async () => {
+      try{ await navigator.clipboard.writeText(location.href); toast("已複製網址", false); }
+      catch(e){ toast(location.href, false); }
+    };
+  } else if (!window.isSecureContext){
+    b.textContent = "藍牙功能需要 https 網址（或電腦本機檔案）。請用 https 開啟這個網頁。";
+  } else {
+    b.textContent = "這個瀏覽器不支援藍牙網頁：Android 請用 Chrome，電腦請用 Chrome 或 Edge。";
+  }
+  $("btnConn").disabled = true;
+})();
+</script>
+</body>
+</html>
