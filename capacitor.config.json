@@ -1,6 +1,6 @@
 {
   "appId": "com.nero.ihm03",
-  "appName": "AI Motor Demo",
+  "appName": "AI Motor",
   "webDir": "www",
   "plugins": {
     "BluetoothLe": {
