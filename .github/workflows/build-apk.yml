@@ -33,6 +33,7 @@ jobs:
         run: |
           npx cap add android
           cp android-patch/MainActivity.java android/app/src/main/java/com/nero/ihm03/MainActivity.java
+          npx capacitor-assets generate --android
           npx cap sync android
 
       - name: 建置 APK
