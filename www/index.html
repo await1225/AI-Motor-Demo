@@ -648,10 +648,10 @@ const CLS_TXT = {
 
 /* 連線品質 */
 const link = {got:0, lost:0, rtt:null, pingAt:0, t0:0};
-/* 開機時間 hh:mm（超過 24 小時照樣累加小時） */
+/* 開機時間 hh:mm:ss（超過 24 小時照樣累加小時） */
 function fmtHM(sec){
-  const m = Math.floor(sec / 60);
-  return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+  const t = Math.floor(sec), z = n => String(n).padStart(2, "0");
+  return z(Math.floor(t / 3600)) + ":" + z(Math.floor(t / 60) % 60) + ":" + z(t % 60);
 }
 function fmtDur(sec){
   if (sec === null || isNaN(sec)) return "--";
