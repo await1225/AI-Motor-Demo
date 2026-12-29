@@ -588,7 +588,7 @@ function onStatus(p){
   hist.push(s);
   if (hist.length > HIST_MAX) hist.shift();
   records.push(["S", localTime(s.pc), s.t, s.motor, s.rpm, s.tgt, s.src,
-                s.ai, s.sim, s.unb, s.amp, s.thr, s.vbus, s.fault,
+                s.ai, s.sim, s.unb, s.amp, s.thr, s.vbus, parseInt(s.fault, 16) || 0,   /* 故障碼十進位 */
                 s.cur, s.temp, s.iqres, s.cls, s.run, s.runTot, s.boots]);
   render();
 }
@@ -596,7 +596,7 @@ function onStatus(p){
 /* 事件文字 */
 function onEvent(p){
   const t = +p[1], type = p[2];
-  records.push(["E", localTime(Date.now()), t, ...p.slice(2)]);   /* 事件拆欄：D=類別 E~ =參數 */
+  records.push(["E", localTime(Date.now()), t, ...(type === "FAULT" ? [type, parseInt(p[3], 16) || 0] : p.slice(2))]);   /* 事件拆欄：D=類別 E~ =參數；故障碼十進位 */
   let msg = p.slice(2).join(" "), cls = "";
   const by = x => x === "REM" ? "遠端" : x === "BTN" ? "按鈕" : x;
   switch (type){
