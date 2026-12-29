@@ -648,6 +648,11 @@ const CLS_TXT = {
 
 /* 連線品質 */
 const link = {got:0, lost:0, rtt:null, pingAt:0, t0:0};
+/* 開機時間 hh:mm（超過 24 小時照樣累加小時） */
+function fmtHM(sec){
+  const m = Math.floor(sec / 60);
+  return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+}
 function fmtDur(sec){
   if (sec === null || isNaN(sec)) return "--";
   const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
@@ -687,7 +692,7 @@ function render(){
   tile("tUnb", UNB_TXT[s.unb] || s.unb,
        (s.unb === "OK" || s.unb === "ALARM" || s.unb === "MASK") ? "振幅 " + s.amp.toFixed(2) + " / 門檻 " + s.thr.toFixed(2) : "",
        s.unb === "ALARM" ? "bad" : s.unb === "OK" ? "ok" : s.unb === "MASK" ? "warn" : "");
-  tile("tVbus", s.vbus.toFixed(2) + " V", "板子時間 " + s.t.toFixed(1) + " s", "");
+  tile("tVbus", s.vbus.toFixed(2) + " V", "開機時間 " + fmtHM(s.t), "");
   document.getElementById("srcInfo").textContent = "目前：" + (s.src === "REM" ? "遠端" : "板上 VR");
 
   tile("tCur", s.cur === null ? "--" : s.cur.toFixed(3) + " A", "",
@@ -814,7 +819,7 @@ function addEvent(boardT, msg, cls){
   const now = new Date();
   li.innerHTML = '<span class="t"></span><span class="m"></span>';
   li.querySelector(".t").textContent = now.toLocaleTimeString("zh-TW", {hour12:false});
-  li.querySelector(".t").title = boardT !== null ? "板子時間 " + boardT + " s" : "";
+  li.querySelector(".t").title = boardT !== null ? "開機時間 " + fmtHM(+boardT) : "";
   const m = li.querySelector(".m");
   m.textContent = msg;
   if (cls) m.className = cls;
