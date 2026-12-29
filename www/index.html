@@ -587,7 +587,7 @@ function onStatus(p){
   lastStatusMs = s.pc;
   hist.push(s);
   if (hist.length > HIST_MAX) hist.shift();
-  records.push(["S", new Date(s.pc).toISOString(), s.t, s.motor, s.rpm, s.tgt, s.src,
+  records.push(["S", localTime(s.pc), s.t, s.motor, s.rpm, s.tgt, s.src,
                 s.ai, s.sim, s.unb, s.amp, s.thr, s.vbus, s.fault,
                 s.cur, s.temp, s.iqres, s.cls, s.run, s.runTot, s.boots]);
   render();
@@ -596,7 +596,7 @@ function onStatus(p){
 /* 事件文字 */
 function onEvent(p){
   const t = +p[1], type = p[2];
-  records.push(["E", new Date().toISOString(), t, p.slice(2).join(" ")]);
+  records.push(["E", localTime(Date.now()), t, ...p.slice(2)]);   /* 事件拆欄：D=類別 E~ =參數 */
   let msg = p.slice(2).join(" "), cls = "";
   const by = x => x === "REM" ? "遠端" : x === "BTN" ? "按鈕" : x;
   switch (type){
@@ -856,12 +856,18 @@ function enableCtl(on){
 
 /* ===================== CSV ===================== */
 const records = [];
+/* 本機時間（台灣 UTC+8），Excel 可直接當日期時間 */
+function localTime(ms){
+  const d = new Date(ms), z = (n, w = 2) => String(n).padStart(w, "0");
+  return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()) + " " +
+         z(d.getHours()) + ":" + z(d.getMinutes()) + ":" + z(d.getSeconds()) + "." + z(d.getMilliseconds(), 3);
+}
 function downloadCsv(){
   const head = "type,pc_time,board_s,motor_or_event,rpm,target,src,ai,sim,unb,amp,thr,vbus,fault,current_A,temp_C,iq_res,class,run_s,run_total_s,boots\n";
   const body = records.map(r => r.join(",")).join("\n");
   const blob = new Blob(["﻿" + head + body], {type:"text/csv"});
   const a = document.createElement("a");
-  const ts = new Date().toISOString().slice(0,19).replace(/[:T]/g, "");
+  const ts = localTime(Date.now()).slice(0,19).replace(/[-: ]/g, "");
   a.href = URL.createObjectURL(blob);
   a.download = "ihm03_log_" + ts + ".csv";
   a.click();
